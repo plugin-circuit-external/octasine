@@ -82,7 +82,7 @@ impl Patch {
 pub struct PatchBank {
     pub patches: [Patch; 128],
     patch_index: AtomicUsize,
-    parameter_change_info_audio: ParameterChangeInfo,
+    pub parameter_change_info_audio: ParameterChangeInfo,
     pub parameter_change_info_gui: ParameterChangeInfo,
     patches_changed: AtomicBool,
     envelope_viewports_changed: AtomicBool,

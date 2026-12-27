@@ -162,6 +162,11 @@ impl OctaSine {
     fn reset_audio(&self) {
         let audio = &mut **self.audio.borrow_mut();
 
+        // All of them: interpolation while playing leaves rounding errors
+        self.sync
+            .patches
+            .parameter_change_info_audio
+            .mark_all_as_changed();
         update_audio_parameters(audio, &self.sync);
         audio.reset();
     }

@@ -316,5 +316,8 @@ pub fn bank() -> PatchBank {
         }
     }
 
+    // The engine starts with values of its own and only takes what is marked as changed
+    bank.set_patch_index(0);
+
     bank
 }
