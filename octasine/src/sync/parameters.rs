@@ -141,8 +141,11 @@ impl PatchParameter {
         p
     }
 
+    /// The value can come from a damaged state or from the host
     pub fn set_value(&self, value: f32) {
-        self.value.set(value);
+        if value.is_finite() {
+            self.value.set(value.clamp(0.0, 1.0));
+        }
     }
 
     pub fn get_value(&self) -> f32 {

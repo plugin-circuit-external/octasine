@@ -1,0 +1,58 @@
+title = "OctaSine"
+description = "Four-operator FM synthesizer with four LFOs"
+authors = ["Joakim Frostegård"]
+license = "AGPL-3.0-only"
+homepage = "https://octasine.com"
+version = "0.9.1"
+
+[upstream]
+repository = "https://github.com/greatest-ape/OctaSine"
+commit = "a1a40b42cb13ca8382751bf20f5711f29447a8f5"
+changes = "Built for WebAssembly, with the editor as a separate web module, page dialogs, 20 patches of our own and repairs of the note handling, see wclap/NOTES.md."
+
+[[component]]
+name = "Open Sans"
+kind = "font"
+license = "Apache-2.0"
+url = "https://fonts.google.com/specimen/Open+Sans"
+copyright = ["Digitized data copyright © 2010-2011, Google Corporation."]
+notice = ["contrib/open-sans/LICENSE.txt"]
+
+# iced's default font. The licence is the one beside it in its crate iced_graphics
+[[component]]
+name = "Lato"
+kind = "font"
+license = "OFL-1.1"
+url = "https://www.latofonts.com"
+copyright = ["Copyright (c) 2010-2014 by tyPoland Lukasz Dziedzic (team@latofonts.com) with Reserved Font Name \"Lato\""]
+files = ["Lato-Regular.ttf"]
+notice = ["wclap/licenses/Lato-OFL.txt"]
+
+# These crates have no licence file. The copyright lines are those of their repositories
+[[component]]
+name = "iced"
+license = "MIT"
+copyright = ["Copyright 2019 Héctor Ramón, Iced contributors"]
+crates = ["iced_core", "iced_futures", "iced_glow", "iced_graphics", "iced_native", "iced_style"]
+
+[[component]]
+name = "sleef-trig"
+license = "BSL-1.0"
+crates = ["sleef-trig"]
+notice = ["wclap/licenses/sleef-trig-BSL-1.0.txt"]
+
+# The crate has only the dedication to the public domain in its manifest
+[[component]]
+name = "hexf-parse"
+license = "CC0-1.0"
+crates = ["hexf-parse"]
+notice = ["wclap/licenses/CC0-1.0.txt"]
+
+# iced_aw's generated code names the source of its font "required-icons": the names and code points are those of Bootstrap Icons 1.2.0
+[[component]]
+name = "Bootstrap Icons"
+kind = "font"
+license = "MIT"
+url = "https://github.com/twbs/icons"
+files = ["required-icons.ttf"]
+notice = ["wclap/licenses/bootstrap-icons-MIT.txt"]

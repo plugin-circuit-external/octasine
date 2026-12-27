@@ -175,11 +175,11 @@ impl VoiceLfo {
         value * amount
     }
 
-    pub fn restart(&mut self, parameters: &LfoAudioParameters) {
+    pub fn restart(&mut self, parameters: &LfoAudioParameters, rng: &mut fastrand::Rng) {
         self.phase = if parameters.key_sync.get_value() {
             Phase(0.0)
         } else {
-            Phase(fastrand::f64())
+            Phase(rng.f64())
         };
         self.current_shape = None;
 

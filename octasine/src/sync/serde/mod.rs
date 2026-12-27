@@ -27,11 +27,7 @@ pub fn update_bank_from_bytes(bank: &PatchBank, bytes: &[u8]) -> anyhow::Result<
             &default_serde_patch
         };
 
-        for (key, parameter) in patch.parameters.iter() {
-            if let Some(serde_parameter) = serde_patch.parameters.get(key) {
-                parameter.set_value(serde_parameter.value_patch);
-            }
-        }
+        set_parameters(patch, serde_patch);
     }
 
     Ok(serde_bank.selected_patch_index)
@@ -47,13 +43,19 @@ pub fn update_patch_from_bytes(patch: &Patch, bytes: &[u8]) -> anyhow::Result<()
 
     patch.set_name(serde_patch.name.as_str());
 
+    set_parameters(patch, &serde_patch);
+
+    Ok(())
+}
+
+fn set_parameters(patch: &Patch, serde_patch: &v2::SerdePatch) {
     for (key, parameter) in patch.parameters.iter() {
         if let Some(serde_parameter) = serde_patch.parameters.get(key) {
+            // Don't keep the value of the patch that was here before
+            parameter.set_value(parameter.default_value);
             parameter.set_value(serde_parameter.value_patch);
         }
     }
-
-    Ok(())
 }
 
 pub fn serialize_bank_plain_bytes<W: Write>(

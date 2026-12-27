@@ -11,9 +11,14 @@ pub mod utils;
 #[cfg(feature = "gui")]
 pub mod gui;
 
-#[cfg(feature = "clap")]
+// A WCLAP gets it from wclap/src/lib.rs
+#[cfg(all(feature = "clap", not(target_family = "wasm")))]
 #[no_mangle]
 pub static clap_entry: ::clap_sys::entry::clap_plugin_entry = plugin::clap::CLAP_ENTRY;
+
+#[cfg(target_family = "wasm")]
+#[path = "../../wclap/src/lib.rs"]
+pub mod wclap;
 
 #[cfg(feature = "vst2")]
 ::vst::plugin_main!(plugin::vst2::OctaSine);

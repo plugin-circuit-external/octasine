@@ -27,7 +27,7 @@ impl Settings {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        let _ = ::std::fs::create_dir(get_file_storage_dir()?); // Ignore creation errors
+        let _ = ::std::fs::create_dir_all(get_file_storage_dir()?); // Ignore creation errors
 
         let file = ::std::fs::File::create(Self::get_config_file_path()?)?;
 

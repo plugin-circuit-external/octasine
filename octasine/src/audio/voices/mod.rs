@@ -98,7 +98,6 @@ pub struct Voice {
     key_velocity_interpolator: Interpolator,
     pub operators: [VoiceOperator; NUM_OPERATORS],
     pub lfos: [VoiceLfo; NUM_LFOS],
-    #[cfg(feature = "clap")]
     pub clap_note_id: Option<i32>,
 }
 
@@ -121,7 +120,6 @@ impl Voice {
             ),
             operators,
             lfos: array_init(|_| VoiceLfo::default()),
-            #[cfg(feature = "clap")]
             clap_note_id: None,
         }
     }
@@ -141,10 +139,11 @@ impl Voice {
     pub fn press_key(
         &mut self,
         parameters: &AudioParameters,
+        rng: &mut fastrand::Rng,
         velocity: KeyVelocity,
         initial_key: Option<u8>,
         target_key: Option<VoiceGlide>,
-        #[cfg_attr(not(feature = "clap"), allow(unused_variables))] opt_clap_note_id: Option<i32>,
+        opt_clap_note_id: Option<i32>,
     ) {
         if self.active {
             self.key_velocity_interpolator.set_value(velocity.0)
@@ -179,14 +178,11 @@ impl Voice {
         }
         if retrigger_lfos {
             for (lfo, parameters) in self.lfos.iter_mut().zip(parameters.lfos.iter()) {
-                lfo.restart(parameters);
+                lfo.restart(parameters, rng);
             }
         }
 
-        #[cfg(feature = "clap")]
-        {
-            self.clap_note_id = opt_clap_note_id;
-        }
+        self.clap_note_id = opt_clap_note_id;
 
         self.key_pressed = true;
         self.active = true;

@@ -77,6 +77,28 @@ pub struct NoteEvent {
     pub event: NoteEventInner,
 }
 
+/// The notes that an event is for. None stands for any
+#[derive(Debug, Clone, Copy)]
+pub struct ClapNoteAddress {
+    pub key: Option<u8>,
+    pub clap_note_id: Option<i32>,
+}
+
+impl ClapNoteAddress {
+    pub const ALL: Self = Self {
+        key: None,
+        clap_note_id: None,
+    };
+
+    pub fn matches(&self, key: u8, opt_clap_note_id: Option<i32>) -> bool {
+        self.key.map_or(true, |k| k == key)
+            && match (self.clap_note_id, opt_clap_note_id) {
+                (Some(a), Some(b)) => a == b || b == -1,
+                _ => true,
+            }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum NoteEventInner {
     Midi {
@@ -88,7 +110,10 @@ pub enum NoteEventInner {
         clap_note_id: i32,
     },
     ClapNoteOff {
-        key: u8,
+        note: ClapNoteAddress,
+    },
+    ClapNoteChoke {
+        note: ClapNoteAddress,
     },
     ClapNotePressure {
         key: u8,
@@ -105,6 +130,4 @@ pub enum EventToHost {
     StartAutomating(ParameterKey),
     Automate(ParameterKey, f32),
     EndAutomating(ParameterKey),
-    RescanValues,
-    StateChanged,
 }

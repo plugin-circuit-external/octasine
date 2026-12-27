@@ -1,4 +1,5 @@
 pub mod audio_ports;
+#[cfg(feature = "gui")]
 pub mod gui;
 pub mod note_ports;
 pub mod params;

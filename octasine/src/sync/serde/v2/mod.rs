@@ -122,7 +122,7 @@ impl SerdePatch {
 
             *v2_parameter = SerdePatchParameter {
                 index,
-                value_patch: v1_parameter.value_float.as_f32(),
+                value_patch: v1_parameter.value_float.as_f32()?,
                 value_serializable: SerializableRepresentation::Other(
                     v1_parameter.value_text.into(),
                 ),

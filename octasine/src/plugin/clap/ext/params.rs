@@ -128,9 +128,9 @@ pub unsafe extern "C" fn text_to_value(
         if let Ok(text) = CStr::from_ptr(text).to_str() {
             if let Some(v) = (parameter.value_from_text)(text) {
                 *value = v as f64;
-            }
 
-            return true;
+                return true;
+            }
         }
     }
 
@@ -145,6 +145,7 @@ pub unsafe extern "C" fn flush(
     // TODO: send note end events
 
     let plugin = &*((*plugin).plugin_data as *const OctaSine);
+    let audio = &mut **plugin.audio.borrow_mut();
 
     if !in_events.is_null() {
         let (size_fn, get_fn) = match ((*(in_events)).size, (*(in_events)).get) {
@@ -155,13 +156,13 @@ pub unsafe extern "C" fn flush(
         };
 
         for i in 0..size_fn(in_events) {
-            plugin.handle_event_from_host(get_fn(in_events, i));
+            plugin.handle_event_from_host(audio, get_fn(in_events, i), 0);
         }
     }
 
     if !out_events.is_null() {
         plugin.send_gui_events_to_host(&*out_events, 0);
-        plugin.send_note_end_events_to_host(&*out_events);
+        OctaSine::send_note_end_events_to_host(audio, &*out_events);
     }
 }
 

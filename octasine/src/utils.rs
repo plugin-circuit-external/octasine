@@ -21,6 +21,7 @@ pub fn update_audio_parameters<T>(audio: &mut AudioState, sync: &SyncState<T>) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn init_logging(plugin_type: &str) -> anyhow::Result<()> {
     let log_folder: PathBuf = get_file_storage_dir()?;
 
@@ -48,6 +49,12 @@ pub fn init_logging(plugin_type: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_family = "wasm")]
+pub fn get_version_info() -> String {
+    format!("v{} (WebCLAP)", env!("CARGO_PKG_VERSION"))
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn get_version_info() -> String {
     use git_testament::{git_testament, CommitKind};
 
@@ -83,6 +90,10 @@ cfg_if::cfg_if! {
             ::directories::UserDirs::new()
                 .and_then(|d| d.document_dir().map(|d| d.join("OctaSine")))
                 .ok_or(anyhow::anyhow!("Couldn't extract file storage dir"))
+        }
+    } else if #[cfg(target_family = "wasm")] {
+        pub fn get_file_storage_dir() -> anyhow::Result<PathBuf> {
+            Ok(crate::wclap::FOLDER.into())
         }
     } else {
         pub fn get_file_storage_dir() -> anyhow::Result<PathBuf> {

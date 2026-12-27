@@ -9,10 +9,8 @@ const SUFFIX: &[u8] = b"\n\nOCTASINE-GZ-DATA-V1-END\n\n";
 pub struct SerdePatchParameterValue(String);
 
 impl SerdePatchParameterValue {
-    pub fn as_f32(&self) -> f32 {
-        self.0
-            .parse()
-            .expect("deserialize SerdePresetParameterValue")
+    pub fn as_f32(&self) -> anyhow::Result<f32> {
+        Ok(self.0.parse()?)
     }
 
     fn deserialize<'de, D>(deserializer: D) -> Result<Self, D::Error>

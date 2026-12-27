@@ -112,21 +112,31 @@ impl AudioState {
         self.bpm_lfo_multiplier = bpm.into();
     }
 
+    /// Silence, without notes and with the parameters at their targets
+    pub fn reset(&mut self) {
+        self.polyphonic_voices.clear();
+        self.monophonic_voice = Voice::new(MidiPitch::new(0), true);
+        self.monophonic_pressed_keys.clear();
+        while self.pending_note_events.pop().is_some() {}
+        #[cfg(feature = "clap")]
+        while self.clap_ended_notes.pop().is_some() {}
+        self.global_pitch_bend = Default::default();
+        self.sustain_pedal_on = false;
+        self.opt_last_voice_mode = None;
+
+        // Interpolation takes one step at least, and no more than that at this rate
+        self.parameters.advance_one_sample(SampleRate(1.0));
+    }
+
     pub fn enqueue_note_events<I: Iterator<Item = NoteEvent>>(&mut self, mut events: I) {
         self.pending_note_events.push_iter(&mut events);
-
-        if events.next().is_some() {
-            ::log::error!("Audio note event buffer full");
-        }
     }
 
     pub fn enqueue_note_event(&mut self, event: NoteEvent) {
-        if self.pending_note_events.push(event).is_err() {
-            ::log::error!("Audio note event buffer full");
-        }
+        let _ = self.pending_note_events.push(event);
     }
 
-    pub fn advance_one_sample(&mut self) {
+    pub fn advance_one_sample(&mut self, buffer_offset: usize) {
         self.parameters.advance_one_sample(self.sample_rate);
 
         let voice_mode = self.parameters.voice_mode.get_value();
@@ -141,8 +151,14 @@ impl AudioState {
                     }
                 }
                 (VoiceMode::Monophonic, VoiceMode::Polyphonic) => {
-                    self.monophonic_pressed_keys.clear();
+                    // The voice reports the end of its own note
+                    while let Some((key, id)) = self.monophonic_pressed_keys.pop() {
+                        if !self.monophonic_voice.active || key != self.monophonic_voice.key() {
+                            self.note_ended(key, id, buffer_offset);
+                        }
+                    }
 
+                    self.monophonic_voice.release_key();
                     self.monophonic_voice.kill_envelopes();
                 }
                 _ => (),
@@ -168,10 +184,10 @@ impl AudioState {
                 .next()
                 .map(|e| e.delta_frames as usize)
             {
-                Some(event_delta_frames) if event_delta_frames == buffer_offset => {
+                Some(event_delta_frames) if event_delta_frames <= buffer_offset => {
                     let event = self.pending_note_events.pop().unwrap();
 
-                    self.process_note_event(event.event, event_delta_frames);
+                    self.process_note_event(event.event, buffer_offset);
                 }
                 _ => break,
             }
@@ -187,15 +203,21 @@ impl AudioState {
                 match data {
                     [0b_1000, key, _] => self.key_off(key, sample_index),
                     [0b_1001, key, 0] => self.key_off(key, sample_index),
-                    [0b_1001, key, velocity] => {
-                        self.key_on(key, KeyVelocity::from_midi_velocity(velocity), None)
-                    }
+                    [0b_1001, key, velocity] => self.key_on(
+                        key,
+                        KeyVelocity::from_midi_velocity(velocity),
+                        None,
+                        sample_index,
+                    ),
                     [0b_1010, key, pressure] => {
                         self.aftertouch(key, KeyVelocity::from_midi_velocity(pressure));
                     }
                     [0b_1011, 64, v] => {
                         self.sustain_pedal_on = v >= 64;
                     }
+                    // All sound off, all notes off
+                    [0b_1011, 120, _] => self.choke(ClapNoteAddress::ALL, sample_index),
+                    [0b_1011, 123, _] => self.release(ClapNoteAddress::ALL, sample_index),
                     [0b_1110, lsb, msb] => {
                         self.global_pitch_bend.update_from_midi(lsb, msb);
                     }
@@ -207,21 +229,115 @@ impl AudioState {
                 velocity,
                 clap_note_id,
             } => {
-                self.key_on(key, KeyVelocity(velocity as f32), Some(clap_note_id));
+                self.key_on(
+                    key,
+                    KeyVelocity(velocity as f32),
+                    Some(clap_note_id),
+                    sample_index,
+                );
             }
             NoteEventInner::ClapNotePressure { key, pressure } => {
                 self.aftertouch(key, KeyVelocity(pressure as f32));
             }
-            NoteEventInner::ClapNoteOff { key } => {
-                self.key_off(key, sample_index);
-            }
+            NoteEventInner::ClapNoteOff { note } => self.release(note, sample_index),
+            NoteEventInner::ClapNoteChoke { note } => self.choke(note, sample_index),
             NoteEventInner::ClapBpm { bpm } => {
                 self.set_bpm(bpm);
             }
         }
     }
 
-    fn key_on(&mut self, key: u8, velocity: KeyVelocity, opt_clap_note_id: Option<i32>) {
+    /// Remember to tell the host that a note is over
+    #[cfg_attr(not(feature = "clap"), allow(unused_variables))]
+    fn note_ended(&mut self, key: u8, opt_clap_note_id: Option<i32>, sample_index: usize) {
+        #[cfg(feature = "clap")]
+        if let Some(clap_note_id) = opt_clap_note_id {
+            let _ = self.clap_ended_notes.push(ClapNoteEnded {
+                key,
+                clap_note_id,
+                sample_index: sample_index as u32,
+            });
+        }
+    }
+
+    /// Release all notes with this address
+    fn release(&mut self, note: ClapNoteAddress, sample_index: usize) {
+        for voice in self.polyphonic_voices.values_mut() {
+            if note.matches(voice.key(), voice.clap_note_id) {
+                voice.release_key();
+            }
+        }
+
+        // The oldest first: otherwise the voice would go back to them in between
+        while let Some(key) = self
+            .monophonic_pressed_keys
+            .iter()
+            .find(|(key, id)| note.matches(**key, **id))
+            .map(|(key, _)| *key)
+        {
+            self.monophonic_key_off(key, sample_index);
+        }
+    }
+
+    /// End all notes with this address quickly
+    fn choke(&mut self, note: ClapNoteAddress, sample_index: usize) {
+        for voice in self.polyphonic_voices.values_mut() {
+            if note.matches(voice.key(), voice.clap_note_id) {
+                voice.release_key();
+                voice.kill_envelopes();
+            }
+        }
+
+        let voice_key = self.monophonic_voice.key();
+        let voice_id = self.monophonic_voice.clap_note_id;
+
+        if self.monophonic_voice.active && note.matches(voice_key, voice_id) {
+            self.monophonic_voice.release_key();
+            self.monophonic_voice.kill_envelopes();
+
+            // The voice reports the end of its own note
+            while let Some((key, id)) = self.monophonic_pressed_keys.pop() {
+                if key != voice_key {
+                    self.note_ended(key, id, sample_index);
+                }
+            }
+        } else if self.monophonic_voice.active {
+            self.release(note, sample_index);
+        }
+    }
+
+    fn key_on(
+        &mut self,
+        key: u8,
+        velocity: KeyVelocity,
+        opt_clap_note_id: Option<i32>,
+        sample_index: usize,
+    ) {
+        // A new note takes the voice of one that is still sounding
+        let opt_replaced_note = match self.parameters.voice_mode.get_value() {
+            VoiceMode::Polyphonic => self
+                .polyphonic_voices
+                .get(&key)
+                .map(|voice| (key, voice.clap_note_id)),
+            VoiceMode::Monophonic => {
+                let voice = &self.monophonic_voice;
+
+                match self.monophonic_pressed_keys.get(&key) {
+                    Some(id) => Some((key, *id)),
+                    None if voice.active && !voice.key_pressed => {
+                        Some((voice.key(), voice.clap_note_id))
+                    }
+                    None => None,
+                }
+            }
+        };
+
+        if let Some((replaced_key, replaced_id)) = opt_replaced_note {
+            if (replaced_key, replaced_id) != (key, opt_clap_note_id) {
+                self.note_ended(replaced_key, replaced_id, sample_index);
+            }
+        }
+
         let voice_mode = self.parameters.voice_mode.get_value();
         let glide_active = self.parameters.glide_active.get_value();
         let glide_retrigger = self.parameters.glide_retrigger.get_value();
@@ -268,6 +384,7 @@ impl AudioState {
 
                     voice.press_key(
                         &self.parameters,
+                        &mut self.rng,
                         velocity,
                         Some(glide_from_key),
                         Some(glide),
@@ -276,6 +393,7 @@ impl AudioState {
                 } else {
                     voice.press_key(
                         &self.parameters,
+                        &mut self.rng,
                         velocity,
                         Some(key),
                         None,
@@ -290,6 +408,7 @@ impl AudioState {
                 if glide_active == GlideActive::Off || !self.monophonic_voice.active {
                     self.monophonic_voice.press_key(
                         &self.parameters,
+                        &mut self.rng,
                         velocity,
                         Some(key),
                         None,
@@ -300,6 +419,7 @@ impl AudioState {
                     // force an initial key in case there are previous glides
                     self.monophonic_voice.press_key(
                         &self.parameters,
+                        &mut self.rng,
                         velocity,
                         None,
                         None,
@@ -312,6 +432,7 @@ impl AudioState {
                         // trigger key press for voice with new key without glide
                         self.monophonic_voice.press_key(
                             &self.parameters,
+                            &mut self.rng,
                             velocity,
                             Some(key),
                             None,
@@ -335,6 +456,7 @@ impl AudioState {
 
                         self.monophonic_voice.press_key(
                             &self.parameters,
+                            &mut self.rng,
                             velocity,
                             None,
                             Some(glide),
@@ -362,6 +484,7 @@ impl AudioState {
 
                     self.monophonic_voice.press_key(
                         &self.parameters,
+                        &mut self.rng,
                         velocity,
                         None,
                         Some(glide),
@@ -372,88 +495,75 @@ impl AudioState {
         }
     }
 
-    fn key_off(
-        &mut self,
-        key: u8,
-        #[cfg_attr(not(feature = "clap"), allow(unused_variables))] sample_index: usize,
-    ) {
-        let voice_mode = self.parameters.voice_mode.get_value();
-        let glide_mode = self.parameters.glide_active.get_value();
-        let glide_retrigger = self.parameters.glide_retrigger.get_value();
-
-        match voice_mode {
+    fn key_off(&mut self, key: u8, sample_index: usize) {
+        match self.parameters.voice_mode.get_value() {
             VoiceMode::Polyphonic => {
                 if let Some(voice) = self.polyphonic_voices.get_mut(&key) {
                     voice.release_key();
                 }
             }
-            VoiceMode::Monophonic => {
-                let key_was_most_recently_pressed = self
-                    .monophonic_pressed_keys
-                    .last()
-                    .map(|(k, _)| *k == key)
-                    .unwrap_or(false);
-
-                #[cfg_attr(not(feature = "clap"), allow(unused_variables))]
-                let opt_removed_clap_note_id =
-                    self.monophonic_pressed_keys.shift_remove(&key).flatten();
-
-                if key_was_most_recently_pressed {
-                    if let Some(next_most_recently_pressed_key) =
-                        self.monophonic_pressed_keys.last().map(|(k, _)| *k)
-                    {
-                        // FIXME: maybe previous velocity should be stored in pressed_keys?
-                        let current_velocity = self.monophonic_voice.get_key_velocity();
-
-                        if let GlideActive::Off = glide_mode {
-                            self.monophonic_voice.press_key(
-                                &self.parameters,
-                                current_velocity,
-                                Some(next_most_recently_pressed_key),
-                                None,
-                                opt_removed_clap_note_id,
-                            );
-                        } else {
-                            let glide = VoiceGlide {
-                                to_key: next_most_recently_pressed_key,
-                                time: Self::glide_time(
-                                    &self.parameters,
-                                    self.bpm,
-                                    key,
-                                    next_most_recently_pressed_key,
-                                ),
-                                retrigger_envelopes: glide_retrigger,
-                                retrigger_lfos: glide_retrigger,
-                            };
-
-                            self.monophonic_voice.press_key(
-                                &self.parameters,
-                                current_velocity,
-                                None,
-                                Some(glide),
-                                opt_removed_clap_note_id,
-                            );
-                        };
-
-                        #[cfg(feature = "clap")]
-                        if let Some(clap_note_id) = opt_removed_clap_note_id {
-                            if let Err(err) = self.clap_ended_notes.push(ClapNoteEnded {
-                                key,
-                                clap_note_id,
-                                sample_index: sample_index as u32,
-                            }) {
-                                ::log::error!(
-                                    "clap_ended_notes buffer full, couldn't push {:?}",
-                                    err
-                                );
-                            }
-                        }
-                    } else {
-                        self.monophonic_voice.release_key();
-                    }
-                }
-            }
+            VoiceMode::Monophonic => self.monophonic_key_off(key, sample_index),
         }
+    }
+
+    fn monophonic_key_off(&mut self, key: u8, sample_index: usize) {
+        let glide_mode = self.parameters.glide_active.get_value();
+        let glide_retrigger = self.parameters.glide_retrigger.get_value();
+
+        let key_was_most_recently_pressed = self
+            .monophonic_pressed_keys
+            .last()
+            .map(|(k, _)| *k == key)
+            .unwrap_or(false);
+
+        let opt_removed_clap_note_id = self.monophonic_pressed_keys.shift_remove(&key).flatten();
+
+        if !key_was_most_recently_pressed {
+            // It lost the voice before
+            self.note_ended(key, opt_removed_clap_note_id, sample_index);
+
+            return;
+        }
+
+        let Some((next_key, opt_next_clap_note_id)) =
+            self.monophonic_pressed_keys.last().map(|(k, id)| (*k, *id))
+        else {
+            self.monophonic_voice.release_key();
+
+            return;
+        };
+
+        // FIXME: maybe previous velocity should be stored in pressed_keys?
+        let current_velocity = self.monophonic_voice.get_key_velocity();
+
+        if let GlideActive::Off = glide_mode {
+            self.monophonic_voice.press_key(
+                &self.parameters,
+                &mut self.rng,
+                current_velocity,
+                Some(next_key),
+                None,
+                opt_next_clap_note_id,
+            );
+        } else {
+            let glide = VoiceGlide {
+                to_key: next_key,
+                time: Self::glide_time(&self.parameters, self.bpm, key, next_key),
+                retrigger_envelopes: glide_retrigger,
+                retrigger_lfos: glide_retrigger,
+            };
+
+            self.monophonic_voice.press_key(
+                &self.parameters,
+                &mut self.rng,
+                current_velocity,
+                None,
+                Some(glide),
+                opt_next_clap_note_id,
+            );
+        };
+
+        self.note_ended(key, opt_removed_clap_note_id, sample_index);
     }
 
     #[allow(unused_variables)]

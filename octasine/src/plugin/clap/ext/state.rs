@@ -78,7 +78,7 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
             buffer.as_mut_ptr() as *mut c_void,
             buffer.len() as u64,
         ) {
-            -1 => return false,
+            n if n < 0 => return false,
             0 => break,
             n => {
                 full_buffer.extend_from_slice(&buffer[..n as u64 as usize]);

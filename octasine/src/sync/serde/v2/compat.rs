@@ -20,7 +20,9 @@ pub fn compat_0_8_5(patch: &mut SerdePatch) {
     ];
 
     for key in parameter_keys {
-        let p = patch.parameters.get_mut(&key).unwrap();
+        let Some(p) = patch.parameters.get_mut(&key) else {
+            continue;
+        };
 
         match &p.value_serializable {
             SerializableRepresentation::Other(s) => {

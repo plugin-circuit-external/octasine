@@ -302,10 +302,10 @@ impl PatchBank {
         for path in paths {
             match read_file(path) {
                 Ok(bytes) => match path.extension().and_then(|s| s.to_str()) {
-                    Some("fxb") => {
+                    Some(s) if s.eq_ignore_ascii_case("fxb") => {
                         bank_file_bytes.push(bytes);
                     }
-                    Some("fxp") => {
+                    Some(s) if s.eq_ignore_ascii_case("fxp") => {
                         patch_file_bytes.push_back(bytes);
                     }
                     _ => {

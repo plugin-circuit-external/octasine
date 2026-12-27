@@ -16,6 +16,7 @@ mod wave_picker;
 
 use std::io::Write;
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::ptr::NonNull;
 
 use anyhow::Context;
@@ -131,6 +132,12 @@ pub enum Message {
         parameter: WrappedParameter,
         value_text: CompactString,
     },
+    /// The answer to a dialog that doesn't block: name for the patch with this index
+    #[cfg(target_os = "emscripten")]
+    SetPatchName(usize, String),
+    /// The answer to a dialog that doesn't block
+    #[cfg(target_os = "emscripten")]
+    SetParameterFromText(WrappedParameter, String),
     ModalOpen(ModalAction),
     ModalClose,
     ModalYes,
@@ -333,6 +340,14 @@ impl<H: GuiSyncHandle> OctaSineIcedApplication<H> {
                     }
                 }
             }
+        }
+    }
+
+    fn set_parameter_from_text(&mut self, parameter: WrappedParameter, text: &str) {
+        if let Some(value_patch) = self.sync_handle.parse_parameter_from_text(parameter, text) {
+            self.sync_handle
+                .set_parameter_immediate(parameter, value_patch);
+            self.set_value(parameter.parameter(), value_patch, true);
         }
     }
 
@@ -691,6 +706,8 @@ impl<H: GuiSyncHandle> Application for OctaSineIcedApplication<H> {
                                         .map(|h| h.path().to_owned())
                                         .collect::<Vec<PathBuf>>()
                                 );
+                        } else if #[cfg(target_os = "emscripten")] {
+                            let opt_paths = crate::wclap::page::pick_files().await;
                         } else {
                             let opt_paths = tinyfiledialogs::open_file_dialog_multi(
                                 TITLE,
@@ -741,6 +758,11 @@ impl<H: GuiSyncHandle> Application for OctaSineIcedApplication<H> {
                                 .save_file()
                                 .await
                                 .map(|handle| handle.path().to_owned());
+                        } else if #[cfg(target_os = "emscripten")] {
+                            // A download: the browser asks for the place
+                            crate::wclap::page::save_file(&patch_filename, &patch_bytes);
+
+                            let opt_path_buf: Option<PathBuf> = None;
                         } else {
                             let opt_path_buf = tinyfiledialogs::save_file_dialog_with_filter(
                                 TITLE,
@@ -788,6 +810,10 @@ impl<H: GuiSyncHandle> Application for OctaSineIcedApplication<H> {
                                 .save_file()
                                 .await
                                 .map(|handle| handle.path().to_owned());
+                        } else if #[cfg(target_os = "emscripten")] {
+                            crate::wclap::page::save_file(FILENAME, &bank_bytes);
+
+                            let opt_path_buf: Option<PathBuf> = None;
                         } else  {
                             let opt_path_buf = tinyfiledialogs::save_file_dialog_with_filter(
                                 TITLE,
@@ -805,6 +831,43 @@ impl<H: GuiSyncHandle> Application for OctaSineIcedApplication<H> {
                     }
                 })));
             }
+            #[cfg(target_os = "emscripten")]
+            Message::RenamePatch => {
+                let index = self.sync_handle.get_patches().0;
+                let name = self.sync_handle.get_current_patch_name();
+
+                return Command::single(Action::Future(Box::pin(async move {
+                    crate::wclap::page::ask_text("Change patch name", &name)
+                        .await
+                        .map_or(Message::NoOp, |name| Message::SetPatchName(index, name))
+                })));
+            }
+            #[cfg(target_os = "emscripten")]
+            Message::SetPatchName(index, name) => {
+                if index == self.sync_handle.get_patches().0 {
+                    self.sync_handle.set_current_patch_name(&name);
+                }
+            }
+            #[cfg(target_os = "emscripten")]
+            Message::ChangeParameterByTextInput {
+                parameter,
+                value_text,
+            } => {
+                return Command::single(Action::Future(Box::pin(async move {
+                    let title = format!("Change {}", parameter.parameter().name());
+
+                    crate::wclap::page::ask_text(&title, &value_text)
+                        .await
+                        .map_or(Message::NoOp, |text| {
+                            Message::SetParameterFromText(parameter, text)
+                        })
+                })));
+            }
+            #[cfg(target_os = "emscripten")]
+            Message::SetParameterFromText(parameter, text) => {
+                self.set_parameter_from_text(parameter, &text);
+            }
+            #[cfg(not(target_os = "emscripten"))]
             Message::RenamePatch => {
                 if let Some(name) = tinyfiledialogs::input_box(
                     "Change OctaSine patch name",
@@ -828,6 +891,7 @@ impl<H: GuiSyncHandle> Application for OctaSineIcedApplication<H> {
             Message::LoadBankOrPatchesFromPaths(paths) => {
                 self.sync_handle.import_bank_or_patches_from_paths(&paths);
             }
+            #[cfg(not(target_os = "emscripten"))]
             Message::ChangeParameterByTextInput {
                 parameter,
                 value_text,
@@ -840,14 +904,7 @@ impl<H: GuiSyncHandle> Application for OctaSineIcedApplication<H> {
                     ),
                     &value_text,
                 ) {
-                    if let Some(value_patch) = self
-                        .sync_handle
-                        .parse_parameter_from_text(parameter, &new_text_value)
-                    {
-                        self.sync_handle
-                            .set_parameter_immediate(parameter, value_patch);
-                        self.set_value(parameter.parameter(), value_patch, true);
-                    }
+                    self.set_parameter_from_text(parameter, &new_text_value);
                 }
             }
             Message::ModalOpen(action) => {
@@ -866,15 +923,7 @@ impl<H: GuiSyncHandle> Application for OctaSineIcedApplication<H> {
                 Some(ModalAction::SetParameterByChoices {
                     parameter, choice, ..
                 }) => {
-                    if let Some(value_patch) = self
-                        .sync_handle
-                        .parse_parameter_from_text(parameter, choice.as_str())
-                    {
-                        self.sync_handle
-                            .set_parameter_immediate(parameter, value_patch);
-
-                        self.set_value(parameter.parameter(), value_patch, true);
-                    }
+                    self.set_parameter_from_text(parameter, choice.as_str());
                 }
                 None => (),
             },

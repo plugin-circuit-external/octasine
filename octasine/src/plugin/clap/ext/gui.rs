@@ -197,4 +197,10 @@ unsafe impl HasRawWindowHandle for ParentWindow {
 
         RawWindowHandle::Xcb(handle)
     }
+
+    /// The page has one canvas
+    #[cfg(target_os = "emscripten")]
+    fn raw_window_handle(&self) -> RawWindowHandle {
+        RawWindowHandle::Web(raw_window_handle::WebWindowHandle::empty())
+    }
 }

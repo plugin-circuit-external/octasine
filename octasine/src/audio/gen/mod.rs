@@ -259,7 +259,7 @@ mod gen {
         for sample_index in 0..Pd::SAMPLES {
             let time_per_sample = audio_state.time_per_sample;
 
-            audio_state.advance_one_sample();
+            audio_state.advance_one_sample(position + sample_index);
             audio_state.process_events_for_sample(position + sample_index);
 
             set_value_for_both_channels(
@@ -430,14 +430,7 @@ mod gen {
                             sample_index: (position + sample_index) as u32,
                         };
 
-                        if let Err(err) =
-                            ended_clap_notes.try_push((voice.is_monophonic, note_ended))
-                        {
-                            ::log::error!(
-                                "ended clap notes ArrayVec full, cant push {:?}",
-                                err.element()
-                            );
-                        }
+                        let _ = ended_clap_notes.try_push((voice.is_monophonic, note_ended));
                     }
                 }
             }
@@ -478,10 +471,7 @@ mod gen {
                     event.key,
                     event.clap_note_id,
                 ) {
-                    if let Err(_) = audio_state.clap_ended_notes.push(event) {
-                        // Should never happen
-                        ::log::error!("Clap ended notes buffer full");
-                    }
+                    let _ = audio_state.clap_ended_notes.push(event);
                 }
             }
 
@@ -664,14 +654,17 @@ mod gen {
             total_mix_out += voice_mix_out * volume_velocity_factor * master_volume;
         }
 
+        // The limit would turn NaN into its own value
+        let is_valid = total_mix_out.to_arr().iter().all(|v| !v.is_nan());
+
         let total_mix_out_arr = (total_mix_out * Pd::new(MASTER_VOLUME_FACTOR))
             .min(Pd::new(LIMIT))
             .max(Pd::new(-LIMIT))
             .to_arr();
 
         for (sample_index, chunk) in total_mix_out_arr.chunks_exact(2).enumerate() {
-            audio_buffer_lefts[sample_index] = chunk[0] as f32;
-            audio_buffer_rights[sample_index] = chunk[1] as f32;
+            audio_buffer_lefts[sample_index] = if is_valid { chunk[0] as f32 } else { 0.0 };
+            audio_buffer_rights[sample_index] = if is_valid { chunk[1] as f32 } else { 0.0 };
         }
     }
 

@@ -60,6 +60,10 @@ cfg_if::cfg_if! {
     }
 }
 
+#[cfg(target_family = "wasm")]
+use crate::wclap::patches::bank as built_in_patch_bank;
+
+#[cfg(not(target_family = "wasm"))]
 fn built_in_patch_bank() -> PatchBank {
     PatchBank::default()
 }
